@@ -222,7 +222,7 @@ The server owner always has administrator rights. Until a role is set, members w
 
 A finding is one line naming only the check that found it:
 
-> **This image is likely AI-generated or AI-edited** (pixel analysis score 0.94 out of 1)
+> **This image may be AI-generated or AI-edited, you should check with SynthID** (pixel analysis score 0.94 out of 1)
 > *This is an automated estimate and can be wrong.*
 
 > **Content Credentials say AI was used** (made with `ExampleTool`; signer is not on the trust list)
@@ -230,7 +230,7 @@ A finding is one line naming only the check that found it:
 
 With no finding, or an incomplete check, the report shows both checks:
 
-> **No signs found (origin unknown)**
+> **No signs of AI found (not guaranteed AI free)**
 > **Pixel analysis:** score 0.10 out of 1
 > **Content Credentials:** none found
 > *This is an automated estimate and can be wrong.*

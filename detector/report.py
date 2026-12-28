@@ -11,8 +11,8 @@ def heading(result: CheckResult) -> str:
     if score is None:
         return "Check incomplete"
     if score >= THRESHOLD:
-        return "This image is likely AI-generated or AI-edited"
-    return "No signs found (origin unknown)"
+        return "This image may be AI-generated or AI-edited, you should check with SynthID"
+    return "No signs of AI found (not guaranteed AI free)"
 
 
 def credentials_line(result: CheckResult) -> str:

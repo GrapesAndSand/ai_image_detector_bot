@@ -101,8 +101,8 @@ def test_ai_declaration_and_watermarks():
 
 
 @pytest.mark.parametrize("score,expected", [
-    (0.80, "This image is likely AI-generated or AI-edited"),
-    (0.799, "No signs found (origin unknown)"),
+    (0.80, "This image may be AI-generated or AI-edited, you should check with SynthID"),
+    (0.799, "No signs of AI found (not guaranteed AI free)"),
     (None, "Check incomplete"),
 ])
 def test_threshold(score, expected):

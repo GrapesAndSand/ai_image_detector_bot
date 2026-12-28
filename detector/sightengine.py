@@ -73,6 +73,7 @@ class Sightengine:
                 throttled += 1
             elif code in (14, 413):
                 return DetectionResult(reason="too_large")
+            # force uploading the file (uses more data) if the url failed
             elif use_url and code in (6, 12, 1201):
                 use_url = False
             else:
