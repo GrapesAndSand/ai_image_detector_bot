@@ -10,7 +10,7 @@ from PIL import Image
 from detector import sightengine
 from detector.c2pa_check import C2paResult, check, declares_ai, make_context
 from detector.pipeline import CheckResult, UnsupportedImage, check_image, inspect
-from detector.report import heading
+from detector.report import format_report, heading
 from detector.sightengine import DetectionResult, Sightengine
 
 
@@ -113,3 +113,10 @@ def test_confirmed_ai_skips_pixel_analysis(tmp_path, monkeypatch):
     monkeypatch.setattr("detector.c2pa_check.check", lambda *a: C2paResult("valid", ai=True))
     result = asyncio.run(check_image("u", png(), make_context(tmp_path), detector=None))
     assert result.pixel is None
+
+
+def test_finding_is_one_line():
+    pixel = format_report(CheckResult(C2paResult("none"), DetectionResult(score=0.94))).splitlines()
+    assert len(pixel) == 2 and "score 0.94" in pixel[0] and "Content Credentials" not in pixel[0]
+    credentials = format_report(CheckResult(C2paResult("valid", ai=True, generator="Gen"), None)).splitlines()
+    assert len(credentials) == 2 and "Gen" in credentials[0] and "Pixel" not in credentials[0]
