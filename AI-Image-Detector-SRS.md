@@ -1,7 +1,7 @@
 # AI Image Detector
 ## Software Requirements Specification
 
-*Version 1.1, December 25, 2026.*
+*Version 1.2, December 28, 2026.*
 
 ---
 
@@ -218,10 +218,20 @@ The interface is Discord only.
 
 The server owner always has administrator rights. Until a role is set, members with Manage Server can set it.
 
-**Example reply**
+**Example replies**
 
-> **This image is likely AI-generated or AI-edited**
-> **Pixel analysis:** score 0.94 out of 1
+A finding is one line naming only the check that found it:
+
+> **This image may be AI-generated or AI-edited, you should check with SynthID** (pixel analysis score 0.94 out of 1)
+> *This is an automated estimate and can be wrong.*
+
+> **Content Credentials say AI was used** (made with `ExampleTool`; signer is not on the trust list)
+> *This is an automated estimate and can be wrong.*
+
+With no finding, or an incomplete check, the report shows both checks:
+
+> **No signs of AI found (not guaranteed AI free)**
+> **Pixel analysis:** score 0.10 out of 1
 > **Content Credentials:** none found
 > *This is an automated estimate and can be wrong.*
 
