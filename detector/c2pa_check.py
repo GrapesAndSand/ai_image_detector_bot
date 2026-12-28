@@ -14,7 +14,7 @@ AI_SOURCE_TYPES = ("trainedAlgorithmicMedia", "compositeWithTrainedAlgorithmicMe
 
 @dataclass
 class C2paResult:
-    status: str  # none, invalid, valid
+    status: str  # none, invalid, valid, off
     ai: bool = False
     trusted: bool = False
     generator: str | None = None

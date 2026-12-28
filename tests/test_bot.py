@@ -1,122 +1,184 @@
-import asyncio
-import io
+"""Discord flows with fake Discord objects."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
-import aiohttp
-import c2pa
+import discord
 import pytest
-from aiohttp import web
-from PIL import Image
 
-from detector import sightengine
-from detector.c2pa_check import C2paResult, check, declares_ai, make_context
-from detector.pipeline import CheckResult, UnsupportedImage, check_image, inspect
-from detector.report import format_report, heading
-from detector.sightengine import DetectionResult, Sightengine
+import bot as bot_module
+from conftest import png, run
+from detector import admin, config
+from detector.interfaces import CheckResult, DetectionResult, HostUsage, Settings
+from detector.c2pa_check import C2paResult
 
 
-def png() -> bytes:
-    out = io.BytesIO()
-    Image.new("RGB", (64, 64)).save(out, "PNG")
-    return out.getvalue()
+def make_bot(tmp_path, storage, score=0.94, state="ok"):
+    client = bot_module.Bot(config.load({"DISCORD_TOKEN": "t", "GUILD_ID": "1", "DATA_DIR": str(tmp_path)}))
+    client.storage = storage
+    client.host = SimpleNamespace(usage=AsyncMock(return_value=HostUsage(0, None, state)))
+    result = CheckResult("h", C2paResult("none"), DetectionResult("ok", score), "sightengine", 0)
+    client.pipeline = SimpleNamespace(check=AsyncMock(return_value=result))
+    client.detector = SimpleNamespace(name="sightengine")
+    return client
 
 
-def run_api(replies, *, keys=("u", "s")):
-    """Score one image against a fake API that returns `replies` in order."""
-    async def main():
-        methods = []
-
-        async def handle(request):
-            methods.append(request.method)
-            return web.json_response(replies[len(methods) - 1])
-
-        app = web.Application()
-        app.router.add_route("*", "/", handle)
-        runner = web.AppRunner(app)
-        await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0)
-        await site.start()
-        url = f"http://127.0.0.1:{runner.addresses[0][1]}/"
-        async with aiohttp.ClientSession() as session:
-            detector = Sightengine(session, *keys, api_url=url, interval=0)
-            result = await detector.score("https://example.com/a.png", png(), 4096)
-        await runner.cleanup()
-        return result, methods
-
-    return asyncio.run(main())
+def attachment(name="a.png"):
+    return SimpleNamespace(filename=name, url="u", size=len(png()), read=AsyncMock(return_value=png()))
 
 
-def ok(score):
-    return {"status": "success", "type": {"ai_generated": score}}
+def message(channel_id=10, can_send=True):
+    msg = MagicMock()
+    msg.guild.id = 1
+    msg.attachments = [attachment(), attachment("notes.txt")]
+    msg.channel.id = channel_id
+    permissions = discord.Permissions(view_channel=True, read_message_history=True, send_messages=can_send)
+    msg.channel.permissions_for.return_value = permissions
+    msg.channel.send = AsyncMock()
+    return msg
 
 
-def fail(code):
-    return {"status": "failure", "error": {"code": code}}
+def automatic(tmp_path, storage, msg, settings=None, **options):
+    async def scenario():
+        await storage.save_settings(settings or Settings(channels={10}))
+        client = make_bot(tmp_path, storage, **options)
+        await client.on_message(msg)
+        return client
+
+    return run(scenario())
 
 
-def test_score():
-    result, methods = run_api([ok(0.94)])
-    assert result.score == 0.94 and methods == ["GET"]
+def test_automatic_reply_on_finding(tmp_path, storage):
+    msg = message()
+    automatic(tmp_path, storage, msg)
+    assert "may be AI-generated" in msg.channel.send.call_args.args[0]
 
 
-def test_upload_when_link_fails():
-    result, methods = run_api([fail(6), ok(0.1)])
-    assert result.score == 0.1 and methods == ["GET", "POST"]
-
-
-@pytest.mark.parametrize("replies,reason,calls", [
-    ([fail(1)], "bad_keys", 1),
-    ([fail(32)], "quota", 1),
-    ([fail(950), fail(950)], "error", 2),
-    ([fail(33)] * 4, "throttled", 4),
+@pytest.mark.parametrize("settings,options,channel", [
+    (None, {"score": 0.1}, 10),
+    (None, {"state": "stop"}, 10),
+    (Settings(bot_on=False, channels={10}), {}, 10),
+    (None, {}, 99),
 ])
-def test_failures(monkeypatch, replies, reason, calls):
-    monkeypatch.setattr(sightengine, "THROTTLE_DELAYS", (0, 0, 0))
-    result, methods = run_api(replies)
-    assert result.reason == reason and len(methods) == calls
+def test_automatic_silence(tmp_path, storage, settings, options, channel):
+    msg = message(channel)
+    automatic(tmp_path, storage, msg, settings, **options)
+    msg.channel.send.assert_not_called()
 
 
-def test_missing_keys_makes_no_call():
-    result, methods = run_api([], keys=("", ""))
-    assert result.reason == "bad_keys" and methods == []
+def test_thread_uses_parent_channel(tmp_path, storage):
+    msg = message()
+    thread = MagicMock(spec=discord.Thread, id=55, parent_id=10)
+    thread.permissions_for.return_value = discord.Permissions(
+        view_channel=True, read_message_history=True, send_messages_in_threads=True)
+    thread.send = AsyncMock()
+    msg.channel = thread
+    automatic(tmp_path, storage, msg)
+    thread.send.assert_called_once()
 
 
-def test_rejects_non_images():
-    with pytest.raises(UnsupportedImage):
-        inspect(b"not an image")
+def test_missing_permission_is_recorded_without_spending_credit(tmp_path, storage):
+    msg = message(can_send=False)
+    client = automatic(tmp_path, storage, msg)
+    assert 10 in client.problems
+    client.pipeline.check.assert_not_called()
 
 
-def test_no_credentials(tmp_path):
-    assert check(png(), "image/png", make_context(tmp_path)).status == "none"
+def test_usage_warning_posts_once(tmp_path, storage):
+    async def scenario():
+        client = make_bot(tmp_path, storage, state="warn")
+        channel = SimpleNamespace(send=AsyncMock())
+        await client.warn_if_needed(channel)
+        await client.warn_if_needed(channel)
+        channel.send.assert_called_once()
+
+    run(scenario())
 
 
-def test_ai_declaration_and_watermarks():
-    def manifest(action):
-        return {"assertions": [{"label": "c2pa.actions.v2", "data": {"actions": [action]}}]}
-
-    source = "http://cv.iptc.org/newscodes/digitalsourcetype/"
-    assert declares_ai(manifest({"digitalSourceType": source + "trainedAlgorithmicMedia"}))
-    assert not declares_ai(manifest({"digitalSourceType": source + "digitalCapture"}))
-    assert declares_ai(manifest({"action": "c2pa.watermarked", "description": "SynthID"}))
-    assert not declares_ai(manifest({"action": "c2pa.watermarked"}))
-
-
-@pytest.mark.parametrize("score,expected", [
-    (0.80, "This image may be AI-generated or AI-edited, you should check with SynthID"),
-    (0.799, "No signs of AI found (not guaranteed AI free)"),
-    (None, "Check incomplete"),
+@pytest.mark.parametrize("settings,files,state,expected", [
+    (Settings(), ["a.png"], "ok", "may be AI-generated"),
+    (Settings(bot_on=False), ["a.png"], "ok", "The bot is off"),
+    (Settings(), ["a.gif"], "ok", "Supported formats"),
+    (Settings(), ["a.png"], "stop", "No result available"),
 ])
-def test_threshold(score, expected):
-    assert heading(CheckResult(C2paResult("none"), DetectionResult(score=score))) == expected
+def test_manual_check(tmp_path, storage, settings, files, state, expected):
+    interaction = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    interaction.channel.send = AsyncMock()
+
+    async def scenario():
+        await storage.save_settings(settings)
+        interaction.client = make_bot(tmp_path, storage, state=state)
+        await bot_module.run_check(interaction, [attachment(f) for f in files])
+
+    run(scenario())
+    assert expected in interaction.followup.send.call_args.args[0]
+    assert interaction.followup.send.call_args.kwargs["ephemeral"]
 
 
-def test_confirmed_ai_skips_pixel_analysis(tmp_path, monkeypatch):
-    monkeypatch.setattr("detector.c2pa_check.check", lambda *a: C2paResult("valid", ai=True))
-    result = asyncio.run(check_image("u", png(), make_context(tmp_path), detector=None))
-    assert result.pixel is None
+def test_permissions():
+    settings = Settings(admin_role_id=5)
+    assert admin.is_admin(settings, is_owner=True, role_ids=set())
+    assert admin.is_admin(settings, is_owner=False, role_ids={5})
+    assert not admin.is_admin(settings, is_owner=False, role_ids={6})
+    other = dict(is_owner=False, role_ids=set(), manage_server=True)
+    assert admin.can_set_admin_role(Settings(), role_exists=False, **other)
+    assert not admin.can_set_admin_role(settings, role_exists=True, **other)
 
 
-def test_finding_is_one_line():
-    pixel = format_report(CheckResult(C2paResult("none"), DetectionResult(score=0.94))).splitlines()
-    assert len(pixel) == 2 and "score 0.94" in pixel[0] and "Content Credentials" not in pixel[0]
-    credentials = format_report(CheckResult(C2paResult("valid", ai=True, generator="Gen"), None)).splitlines()
-    assert len(credentials) == 2 and "Gen" in credentials[0] and "Pixel" not in credentials[0]
+def test_commands_register(tmp_path, storage):
+    client = make_bot(tmp_path, storage)
+    bot_module.register_commands(client)
+    guild = client.guild_object
+    names = {c.name for c in client.tree.get_commands(guild=guild)}
+    assert {"check", "status", "help", "config", "bot", "service", "Check image"} <= names
+    for command in client.tree.get_commands(guild=guild):
+        command.to_dict(client.tree)
+    assert len(admin.help_text("sightengine")) <= 2000
+
+
+def test_startup_and_admin_commands(tmp_path):
+    client = bot_module.Bot(config.load({"DISCORD_TOKEN": "t", "GUILD_ID": "1", "DATA_DIR": str(tmp_path),
+                                         "TRUST_DIR": str(tmp_path)}))
+    client.tree.sync = AsyncMock()
+
+    def interaction(user_id):
+        fake = MagicMock()
+        fake.client = client
+        fake.user.id, fake.guild.owner_id, fake.user.roles = user_id, 1, []
+        fake.user.guild_permissions.manage_guild = False
+        fake.response.send_message = AsyncMock()
+        return fake
+
+    async def call(path, user_id=1, *args):
+        command = None
+        for part in path.split():
+            source = command or client.tree
+            command = (source.get_command(part, guild=client.guild_object) if command is None
+                       else source.get_command(part))
+        fake = interaction(user_id)
+        await command.callback(fake, *args)
+        return fake.response.send_message.call_args.args[0]
+
+    async def scenario():
+        await client.setup_hook()
+        channel, role = SimpleNamespace(id=10), MagicMock(id=5, mention="@mods")
+        role.is_default.return_value = False
+        assert "Only" in await call("bot off", 2)
+        assert "can't" in await call("config adminrole", 2, role)
+        assert "third party" in await call("config channel add", 1, channel)
+        await call("config threshold", 1, 0.6)
+        await call("config adminrole", 1, role)
+        await call("bot off")
+        await call("service c2pa", 1, "off")
+        await call("service sightengine", 1, "off")
+        settings = await client.storage.get_settings()
+        assert settings == Settings(5, 0.6, False, False, False, {10})
+        status = await call("status", 2)
+        assert "<#10>" in status and "no API keys set" in status
+        assert "SynthID" in await call("help", 2)
+        await call("config channel remove", 1, channel)
+        assert (await client.storage.get_settings()).channels == set()
+        await client.close()
+
+    run(scenario())

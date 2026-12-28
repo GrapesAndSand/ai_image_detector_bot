@@ -1,22 +1,22 @@
 """Result headings and wording."""
-from .pipeline import CheckResult
-
-THRESHOLD = 0.80
+from .interfaces import CheckResult
 
 
-def heading(result: CheckResult) -> str:
+def heading(result: CheckResult, threshold: float) -> str:
     if result.c2pa.ai:
         return "Content Credentials say AI was used"
     score = result.pixel.score
     if score is None:
         return "Check incomplete"
-    if score >= THRESHOLD:
+    if score >= threshold:
         return "This image may be AI-generated or AI-edited, you should check with SynthID"
     return "No signs of AI found (not guaranteed AI free)"
 
 
 def credentials_line(result: CheckResult) -> str:
     c = result.c2pa
+    if c.status == "off":
+        return "not run"
     if c.status == "none":
         return "none found"
     if c.status == "invalid":
@@ -43,21 +43,25 @@ def pixel_line(result: CheckResult) -> str:
     return f"score {int(result.pixel.score * 100 + 1e-9) / 100:.2f} out of 1"
 
 
-def finding_line(result: CheckResult) -> str | None:
+def is_finding(result: CheckResult, threshold: float) -> bool:
+    score = result.pixel.score if result.pixel else None
+    return result.c2pa.ai or (score is not None and score >= threshold)
+
+
+def finding_line(result: CheckResult, threshold: float) -> str | None:
     """One line naming the check that found AI, or None if neither did."""
+    if not is_finding(result, threshold):
+        return None
     if result.c2pa.ai:
         details = "; ".join(signer_details(result))
-        return f"**{heading(result)}**" + (f" ({details})" if details else "")
-    score = result.pixel.score
-    if score is not None and score >= THRESHOLD:
-        return f"**{heading(result)}** (pixel analysis {pixel_line(result)})"
-    return None
+        return f"**{heading(result, threshold)}**" + (f" ({details})" if details else "")
+    return f"**{heading(result, threshold)}** (pixel analysis {pixel_line(result)})"
 
 
-def format_report(result: CheckResult) -> str:
-    finding = finding_line(result)
+def format_report(result: CheckResult, threshold: float) -> str:
+    finding = finding_line(result, threshold)
     lines = [finding] if finding else [
-        f"**{heading(result)}**",
+        f"**{heading(result, threshold)}**",
         f"**Pixel analysis:** {pixel_line(result)}",
         f"**Content Credentials:** {credentials_line(result)}",
     ]

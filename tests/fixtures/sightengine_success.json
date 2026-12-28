@@ -1,0 +1,2 @@
+{"status": "success", "request": {"id": "req_sample", "timestamp": 0, "operations": 5},
+ "type": {"ai_generated": 0.94}, "media": {"id": "med_sample", "uri": "https://example.com/a.png"}}

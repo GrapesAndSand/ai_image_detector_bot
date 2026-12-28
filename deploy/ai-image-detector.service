@@ -1,0 +1,14 @@
+[Unit]
+Description=AI Image Detector Discord bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=aibot
+WorkingDirectory=/opt/ai-image-detector
+ExecStart=/opt/ai-image-detector/.venv/bin/python bot.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

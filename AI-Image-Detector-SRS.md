@@ -240,6 +240,6 @@ With no finding, or an incomplete check, the report shows both checks:
 | Situation | Heading | Automatic reply |
 |---|---|---|
 | C2PA confirms AI | Content Credentials say AI was used | Yes |
-| Score at or above threshold | Likely AI-generated or AI-edited | Yes |
-| Neither | No signs found (origin unknown) | No |
+| Score at or above threshold | May be AI-generated or AI-edited, check with SynthID | Yes |
+| Neither | No signs of AI found (not guaranteed AI free) | No |
 | A check could not run and nothing was found | Manual only: Check incomplete | No |
